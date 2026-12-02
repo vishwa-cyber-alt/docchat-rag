@@ -1,0 +1,4 @@
+[
+  {"q": "What should I do first when the database connection pool is exhausted?", "contains": "connection pool"},
+  {"q": "Who is the escalation contact for P1 incidents?", "contains": "on-call DBA"}
+]
