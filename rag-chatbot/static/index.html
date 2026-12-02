@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Doc Chat</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=Newsreader:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f4;--panel:#fff;--ink:#1c2630;--mute:#5f6b78;--line:#d5dbe1;--acc:#25506f;--hl:#ffe9a8}
+@media(prefers-color-scheme:dark){:root{--bg:#12181e;--panel:#1b232b;--ink:#e6ebf0;--mute:#93a0ad;--line:#2d3944;--acc:#7fb2d6;--hl:#5b4a12}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 "IBM Plex Sans",system-ui,sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:grid;grid-template-columns:280px 1fr}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:20px;overflow:auto}
+h1{font:500 24px "Newsreader",Georgia,serif;margin:0 0 16px}
+button,.drop{font:inherit;cursor:pointer}
+.drop{display:block;border:1.5px dashed var(--line);padding:14px;text-align:center;color:var(--mute);border-radius:6px}
+.drop:hover,.drop:focus-within{border-color:var(--acc);color:var(--acc)}
+.doc{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.doc small{color:var(--mute)}.doc button{background:none;border:0;color:var(--mute)}
+main{display:flex;flex-direction:column;min-width:0}
+#log{flex:1;overflow:auto;padding:24px;display:flex;flex-direction:column;gap:16px}
+.msg{max-width:720px;white-space:pre-wrap}.user{align-self:flex-end;background:var(--acc);color:#fff;padding:8px 14px;border-radius:6px}
+.bot{background:var(--panel);border:1px solid var(--line);padding:12px 16px;border-radius:6px}
+.cite{color:var(--acc);font-weight:600;cursor:pointer;border:0;background:none;padding:0 1px;font:inherit}
+.src{margin-top:10px;border-top:1px solid var(--line);padding-top:8px;font-size:13px;color:var(--mute)}
+.src div{padding:2px 0}.src .p{display:none;background:var(--hl);color:var(--ink);padding:8px;border-radius:4px;margin:4px 0;white-space:pre-wrap}
+.src div.open .p{display:block}.src b{cursor:pointer;color:var(--ink)}
+form{display:flex;gap:8px;padding:16px 24px;border-top:1px solid var(--line);background:var(--panel)}
+input[type=text]{flex:1;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+form button{background:var(--acc);color:#fff;border:0;border-radius:6px;padding:0 20px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media(max-width:700px){body{grid-template-columns:1fr;grid-template-rows:auto 1fr}aside{border:0;border-bottom:1px solid var(--line)}}
+</style></head><body>
+<aside><h1>Doc Chat</h1>
+<label class="drop"><span id="dl">Add PDF, TXT or MD files</span><input id="file" type="file" multiple accept=".pdf,.txt,.md" hidden></label>
+<div id="docs"></div></aside>
+<main><div id="log"><div class="msg bot">Add a document, then ask a question. Answers cite the passages they come from.</div></div>
+<form id="f"><input type="text" id="q" placeholder="Ask about your documents" autocomplete="off" required><button>Ask</button></form></main>
+<script>
+const $=s=>document.querySelector(s),log=$("#log");let history=[];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function docs(){const d=await (await fetch("/api/docs")).json();
+$("#docs").innerHTML=d.map(x=>`<div class="doc"><span>${esc(x.source)}<br><small>${x.chunks} passages</small></span><button data-s="${esc(x.source)}" aria-label="Remove ${esc(x.source)}">Remove</button></div>`).join("")||'<p style="color:var(--mute)">No documents yet.</p>'}
+$("#docs").onclick=async e=>{const s=e.target.dataset.s;if(s){await fetch("/api/docs/"+encodeURIComponent(s),{method:"DELETE"});docs()}};
+$("#file").onchange=async e=>{const fd=new FormData();[...e.target.files].forEach(f=>fd.append("files",f));
+$("#dl").textContent="Indexing…";const r=await fetch("/api/upload",{method:"POST",body:fd});
+$("#dl").textContent=r.ok?"Add PDF, TXT or MD files":"Upload failed: "+(await r.json()).detail;e.target.value="";docs()};
+function render(el,text,src){el.innerHTML=esc(text).replace(/\[(\d+)\]/g,'<button class="cite" data-n="$1">[$1]</button>');
+if(src.length)el.innerHTML+='<div class="src">'+src.map((s,i)=>`<div id="s${i+1}"><b>[${i+1}] ${esc(s.source)}, p.${s.page}</b><div class="p">${esc(s.text)}</div></div>`).join("")+"</div>"}
+log.onclick=e=>{const n=e.target.dataset.n,b=e.target.closest(".src b");
+if(n)e.target.closest(".bot").querySelector("#s"+n)?.classList.toggle("open");else if(b)b.parentElement.classList.toggle("open")};
+$("#f").onsubmit=async e=>{e.preventDefault();const q=$("#q").value;$("#q").value="";
+log.insertAdjacentHTML("beforeend",`<div class="msg user">${esc(q)}</div><div class="msg bot">Searching…</div>`);
+const el=log.lastElementChild;let src=[],txt="";log.scrollTop=1e9;
+const r=await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q,history})});
+const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
+for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});const ls=buf.split("\n");buf=ls.pop();
+for(const l of ls){if(!l)continue;const m=JSON.parse(l);if(m.type=="sources")src=m.data;else txt+=m.data;render(el,txt||"Thinking…",src);log.scrollTop=1e9}}
+history.push({role:"user",content:q},{role:"assistant",content:txt})};
+docs();
+</script></body></html>
